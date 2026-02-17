@@ -1,0 +1,134 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Error {
+  id            String      @id @default(uuid())
+  source        ErrorSource @default(GITHUB_ISSUE)
+  sourceId      String      @unique // GitHub issue identifier (e.g., "github:org/repo#123")
+  sourceUrl     String      // Permalink to the issue
+  title         String
+  description   String?     @db.Text // Issue body
+  culprit       String?
+  stacktrace    String?     @db.Text // Stack trace from issue (if any)
+  level         String
+  platform      String?
+
+  // GitHub-specific fields
+  repoOwner     String?
+  repoName      String?
+  issueNumber   Int?
+  defaultBranch String?
+
+  firstSeen     DateTime
+  status        ErrorStatus @default(RECEIVED)
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  fixes Fix[]
+
+  @@index([source])
+  @@index([status])
+  @@index([createdAt])
+  @@index([repoOwner, repoName])
+}
+
+model Fix {
+  id             String    @id @default(uuid())
+  errorId        String
+  error          Error     @relation(fields: [errorId], references: [id], onDelete: Cascade)
+  diff           String    @db.Text
+  filesChanged   String[]
+  claudeResponse String    @db.Text
+  testResults    String?   @db.Text
+  status         FixStatus @default(PENDING)
+  createdAt      DateTime  @default(now())
+
+  approval    Approval?
+  pullRequest PullRequest?
+
+  @@index([errorId])
+  @@index([status])
+}
+
+model Approval {
+  id                String         @id @default(uuid())
+  fixId             String         @unique
+  fix               Fix            @relation(fields: [fixId], references: [id], onDelete: Cascade)
+  telegramChatId    String
+  telegramMessageId String
+  status            ApprovalStatus @default(PENDING)
+  decidedBy         String?
+  decidedAt         DateTime?
+  reason            String?
+  createdAt         DateTime       @default(now())
+
+  @@index([telegramChatId])
+  @@index([status])
+}
+
+model PullRequest {
+  id         String    @id @default(uuid())
+  fixId      String    @unique
+  fix        Fix       @relation(fields: [fixId], references: [id], onDelete: Cascade)
+  githubPrId Int
+  url        String
+  branch     String
+  status     PRStatus  @default(OPEN)
+  mergedAt   DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([status])
+}
+
+model Session {
+  id                  String   @id @default(uuid())
+  telegramChatId      String   @unique
+  currentState        String   @default("idle")
+  activeErrorId       String?
+  activeFixId         String?
+  lastMessageId       String?
+  conversationContext String[]
+  expiresAt           DateTime
+  updatedAt           DateTime @updatedAt
+
+  @@index([telegramChatId])
+  @@index([expiresAt])
+}
+
+enum ErrorSource {
+  GITHUB_ISSUE
+}
+
+enum ErrorStatus {
+  RECEIVED
+  QUEUED
+  ANALYZING
+  FIX_READY
+  UNFIXABLE
+  RESOLVED
+}
+
+enum FixStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  MODIFIED
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum PRStatus {
+  OPEN
+  MERGED
+  CLOSED
+}

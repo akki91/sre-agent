@@ -1,0 +1,57 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# Database
+*.db
+*.sqlite
+
+# Prisma
+prisma/migrations/*.sql
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+
+# Test coverage
+coverage/
+
+# Temporary files
+tmp/
+temp/
+repos/
+
+# Docker volumes (local dev)
+pgdata/
+redisdata/
+
+# Secrets (extra safety)
+*.pem
+*.key
+credentials.json
+secrets/
+
+# Package manager locks (optional - remove if you want to commit)
+# package-lock.json
+
+# Misc
+*~
+.cache/
