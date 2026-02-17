@@ -2,29 +2,79 @@
 
 An intelligent SRE agent that monitors GitHub issues, uses Claude AI to generate fixes, gets approval via Telegram, and creates GitHub PRs automatically.
 
+## How to Trigger the Agent
+
+> **To trigger the SRE Agent on any GitHub issue, add the `sre-agent` label to the issue.**
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                     GITHUB ISSUE                            │
+│                                                             │
+│  Title: Fix login bug                                       │
+│  Body: The login fails when email contains...               │
+│                                                             │
+│  Labels: [ sre-agent ]  ← ADD THIS LABEL                   │
+│                                                             │
+└─────────────────────────────────────────────────────────────┘
+                              │
+                              ▼
+┌─────────────────────────────────────────────────────────────┐
+│  1. Agent receives webhook                                  │
+│  2. Claude AI analyzes the issue                           │
+│  3. Fix sent to Telegram for approval                      │
+│  4. PR created automatically                               │
+└─────────────────────────────────────────────────────────────┘
+```
+
+### Trigger Methods
+
+| Method | How |
+|--------|-----|
+| **Add Label** (Recommended) | Add `sre-agent` label to any issue |
+| **Create with Label** | Create new issue with `sre-agent` label already attached |
+| **Other Labels** | `bug`, `fix`, or `auto-fix` labels also work |
+| **Keywords** | Issues with `error`, `crash`, `broken`, `stack trace` in title/body |
+
+---
+
 ## Features
 
-- **GitHub Issues Integration**: Automatically processes new bug issues from any repository
+- **GitHub Issues Integration**: Automatically processes issues labeled with `sre-agent`
 - **AI-Powered Fixes**: Uses Claude to analyze issues and generate fixes
 - **Telegram Bot**: Interactive approval workflow via Telegram
-- **GitHub PR Creation**: Automatically creates PRs for approved fixes (links to issues when applicable)
+- **GitHub PR Creation**: Automatically creates PRs for approved fixes
 - **Queue Processing**: Background job processing with BullMQ
 - **Multi-Repo Support**: Can fix issues in any repository you have access to
 
 ## Architecture
 
 ```
-┌─────────────┐     ┌─────────────┐     ┌─────────────┐
-│   GitHub    │────▶│  SRE Agent  │────▶│   GitHub    │
-│   Issues    │     │  (Node.js)  │     │   PR API    │
-└─────────────┘     └──────┬──────┘     └─────────────┘
-                           │
-              ┌────────────┼────────────┐
-              │            │            │
-        ┌─────▼─────┐ ┌────▼────┐ ┌─────▼─────┐
-        │  Claude   │ │  Redis  │ │ Telegram  │
-        │    API    │ │  Queue  │ │    Bot    │
-        └───────────┘ └─────────┘ └───────────┘
+┌─────────────────────────────────────────────────────────────────┐
+│                                                                 │
+│   GitHub Issue                                                  │
+│   + sre-agent label                                            │
+│         │                                                       │
+│         ▼                                                       │
+│   ┌───────────┐     ┌───────────┐     ┌───────────────────┐   │
+│   │  Webhook  │────▶│ SRE Agent │────▶│ Claude AI         │   │
+│   └───────────┘     │           │     │ (analyzes issue)  │   │
+│                     │           │     └─────────┬─────────┘   │
+│                     │           │               │              │
+│                     │           │◀──────────────┘              │
+│                     │           │                              │
+│                     │           │     ┌───────────────────┐   │
+│                     │           │────▶│ Telegram          │   │
+│                     │           │     │ (approval request)│   │
+│                     │           │     └─────────┬─────────┘   │
+│                     │           │               │              │
+│                     │           │◀──────────────┘ (approved)   │
+│                     │           │                              │
+│                     │           │     ┌───────────────────┐   │
+│                     │           │────▶│ GitHub PR         │   │
+│                     └───────────┘     │ (auto-created)    │   │
+│                                       └───────────────────┘   │
+│                                                                 │
+└─────────────────────────────────────────────────────────────────┘
 ```
 
 ## Prerequisites
@@ -37,79 +87,163 @@ An intelligent SRE agent that monitors GitHub issues, uses Claude AI to generate
 
 ## Quick Start
 
-### Local Development
-
-1. **Clone and setup**:
-   ```bash
-   git clone <repo-url>
-   cd sre-agent
-   cp .env.example .env
-   ```
-
-2. **Configure environment**:
-   Edit `.env` with your API keys:
-   ```bash
-   ANTHROPIC_API_KEY=sk-ant-xxxxx
-   GITHUB_TOKEN=github_pat_xxxxx
-   GITHUB_OWNER=your-org
-   GITHUB_REPO=your-repo
-   GITHUB_WEBHOOK_SECRET=<run: openssl rand -hex 32>
-   TELEGRAM_BOT_TOKEN=123456:ABC...
-   TELEGRAM_ALLOWED_CHAT_IDS=your-chat-id
-   ```
-
-3. **Start services**:
-   ```bash
-   # Start PostgreSQL and Redis
-   docker-compose up -d db redis
-
-   # Run database migrations
-   docker-compose run --rm app npx prisma migrate deploy
-
-   # Start the app
-   docker-compose up
-   ```
-
-4. **Start Cloudflare Tunnel** (in another terminal):
-   ```bash
-   # Install cloudflared (macOS)
-   brew install cloudflared
-
-   # Start tunnel
-   cloudflared tunnel --url http://localhost:3000
-   ```
-
-   This will output a URL like `https://random-words.trycloudflare.com`
-
-5. **Configure webhooks**:
-
-   **GitHub Webhook**:
-   - Go to your repo → Settings → Webhooks → Add webhook
-   - Payload URL: `https://<your-cloudflare-url>/webhooks/github`
-   - Content type: `application/json`
-   - Secret: Your `GITHUB_WEBHOOK_SECRET` value
-   - Events: Select "Issues"
-
-   **Telegram Webhook**:
-   ```bash
-   curl "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/setWebhook?url=https://<your-cloudflare-url>/webhooks/telegram"
-   ```
-
-### Persistent Cloudflare Tunnel (Optional)
-
-For a stable URL that doesn't change on restart:
+### 1. Clone and Setup
 
 ```bash
-# One-time setup
-cloudflared tunnel login
-cloudflared tunnel create sre-agent
-cloudflared tunnel route dns sre-agent sre-agent.yourdomain.com
-
-# Run with persistent URL
-cloudflared tunnel run sre-agent
+git clone <repo-url>
+cd sre-agent
+cp .env.example .env
 ```
 
-### Setting up GitHub Token
+### 2. Configure Environment
+
+Edit `.env` with your API keys:
+
+```bash
+# Required
+ANTHROPIC_API_KEY=sk-ant-xxxxx
+GITHUB_TOKEN=github_pat_xxxxx
+GITHUB_OWNER=your-org
+GITHUB_REPO=your-repo
+GITHUB_WEBHOOK_SECRET=<run: openssl rand -hex 32>
+TELEGRAM_BOT_TOKEN=123456:ABC...
+TELEGRAM_ALLOWED_CHAT_IDS=your-chat-id
+```
+
+### 3. Start Services
+
+```bash
+# Start PostgreSQL and Redis
+docker-compose up -d db redis
+
+# Run database migrations
+docker-compose run --rm app npx prisma migrate deploy
+
+# Start the app
+docker-compose up
+```
+
+### 4. Start Cloudflare Tunnel
+
+In another terminal:
+
+```bash
+# Install cloudflared (macOS)
+brew install cloudflared
+
+# Start tunnel
+cloudflared tunnel --url http://localhost:3000
+```
+
+This will output a URL like `https://random-words.trycloudflare.com`
+
+### 5. Configure GitHub Webhook
+
+1. Go to your repo → **Settings** → **Webhooks** → **Add webhook**
+2. Configure:
+   - **Payload URL**: `https://<your-cloudflare-url>/webhooks/github`
+   - **Content type**: `application/json`
+   - **Secret**: Your `GITHUB_WEBHOOK_SECRET` value
+   - **Events**: Select "Issues"
+
+### 6. Configure Telegram Webhook
+
+```bash
+curl "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/setWebhook?url=https://<your-cloudflare-url>/webhooks/telegram"
+```
+
+### 7. Create the `sre-agent` Label
+
+In your GitHub repository:
+1. Go to **Issues** → **Labels**
+2. Click **New label**
+3. Name: `sre-agent`
+4. Color: Choose any (suggested: `#7057ff`)
+5. Description: "Trigger SRE Agent to auto-fix this issue"
+
+### 8. Test It!
+
+1. Create a new issue in your repo
+2. Add the `sre-agent` label
+3. Watch the agent process it in the logs
+4. Approve the fix in Telegram
+5. PR is created automatically!
+
+---
+
+## Usage
+
+### Triggering the Agent
+
+Add the `sre-agent` label to any GitHub issue:
+
+```markdown
+**Issue Title:** Fix null pointer in user authentication
+
+**Issue Body:**
+The login function crashes when the email field is undefined.
+
+Stack trace:
+```
+TypeError: Cannot read property 'toLowerCase' of undefined
+    at validateEmail (src/auth/validate.ts:15:23)
+    at login (src/auth/login.ts:42:5)
+```
+
+**Expected:** Should return a validation error
+**Actual:** Application crashes
+```
+
+**Labels:** `sre-agent`
+```
+
+### Best Practices for Issues
+
+For best results, include in your issue:
+
+| Element | Why |
+|---------|-----|
+| **Clear title** | Helps Claude understand the problem |
+| **Stack trace** | Pinpoints the exact location |
+| **File paths** | Helps Claude find relevant files |
+| **Expected vs Actual** | Clarifies what needs to change |
+| **Steps to reproduce** | Context for the bug |
+
+---
+
+## Workflow
+
+```
+1. ADD LABEL           2. AGENT PROCESSES       3. TELEGRAM           4. PR CREATED
+   ─────────────────────────────────────────────────────────────────────────────────
+
+   ┌──────────────┐    ┌──────────────────┐    ┌──────────────┐    ┌──────────────┐
+   │ GitHub Issue │    │ Clone repo       │    │ Review fix   │    │ Auto-created │
+   │              │───▶│ Analyze with AI  │───▶│ Approve ✅   │───▶│ PR #123      │
+   │ + sre-agent  │    │ Generate fix     │    │ Reject ❌    │    │ Closes issue │
+   └──────────────┘    └──────────────────┘    └──────────────┘    └──────────────┘
+```
+
+---
+
+## Configuration
+
+| Variable | Description |
+|----------|-------------|
+| `ANTHROPIC_API_KEY` | Claude API key |
+| `GITHUB_TOKEN` | GitHub personal access token |
+| `GITHUB_OWNER` | Default GitHub repository owner |
+| `GITHUB_REPO` | Default GitHub repository name |
+| `GITHUB_WEBHOOK_SECRET` | Secret for webhook verification |
+| `TELEGRAM_BOT_TOKEN` | Telegram bot token |
+| `TELEGRAM_ALLOWED_CHAT_IDS` | Comma-separated allowed chat IDs |
+| `DATABASE_URL` | PostgreSQL connection string |
+| `REDIS_URL` | Redis connection string |
+| `LOG_LEVEL` | Logging level (debug, info, warn, error) |
+
+---
+
+## Setting up GitHub Token
 
 1. Go to: https://github.com/settings/tokens?type=beta
 2. Click "Generate new token"
@@ -120,7 +254,9 @@ cloudflared tunnel run sre-agent
    - **Pull requests**: Read and write
    - **Metadata**: Read-only
 
-### Setting up Telegram Bot
+---
+
+## Setting up Telegram Bot
 
 1. Open Telegram and search for `@BotFather`
 2. Send `/newbot` and follow the prompts
@@ -132,17 +268,7 @@ cloudflared tunnel run sre-agent
    ```
 6. Add the chat ID to `TELEGRAM_ALLOWED_CHAT_IDS`
 
-## API Endpoints
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/health` | GET | Health check |
-| `/webhooks/github` | POST | GitHub Issues webhook receiver |
-| `/webhooks/telegram` | POST | Telegram bot webhook |
-| `/api/errors` | GET | List issues |
-| `/api/errors/:id` | GET | Get issue details |
-| `/api/fixes/:id` | GET | Get fix details |
-| `/api/stats` | GET | System statistics |
+---
 
 ## Telegram Commands
 
@@ -152,36 +278,21 @@ cloudflared tunnel run sre-agent
 | `/errors` | List recent issues |
 | `/status` | Show system status |
 
-## Workflow
+---
 
-1. **Issue Created**: GitHub sends webhook when new issue is opened
-2. **Filtering**: Agent checks if issue matches auto-fix criteria (labels or keywords)
-3. **Queueing**: Issue is stored and queued for processing
-4. **Analysis**: Worker clones the issue's repo, extracts files mentioned in issue, sends to Claude
-5. **Fix Generation**: Claude analyzes issue and proposes fix
-6. **Approval**: Fix is sent to Telegram for human approval
-7. **PR Creation**: Upon approval, creates GitHub PR that closes the issue
-8. **Issue Comment**: Agent comments on the issue with the PR link
+## API Endpoints
 
-### Auto-Fix Criteria
+| Endpoint | Method | Description |
+|----------|--------|-------------|
+| `/health` | GET | Health check |
+| `/webhooks/github` | POST | GitHub Issues webhook |
+| `/webhooks/telegram` | POST | Telegram bot webhook |
+| `/api/errors` | GET | List issues |
+| `/api/errors/:id` | GET | Get issue details |
+| `/api/fixes/:id` | GET | Get fix details |
+| `/api/stats` | GET | System statistics |
 
-The agent will automatically process new issues that:
-- Have labels: `bug`, `fix`, `auto-fix`, or `sre-agent`
-- OR contain bug-related keywords in title/body: `error`, `crash`, `broken`, `stack trace`, `exception`
-
-## Configuration
-
-| Variable | Description |
-|----------|-------------|
-| `DATABASE_URL` | PostgreSQL connection string |
-| `REDIS_URL` | Redis connection string |
-| `ANTHROPIC_API_KEY` | Claude API key |
-| `GITHUB_TOKEN` | GitHub personal access token (needs repo access) |
-| `GITHUB_OWNER` | Default GitHub repository owner |
-| `GITHUB_REPO` | Default GitHub repository name |
-| `GITHUB_WEBHOOK_SECRET` | Secret for GitHub webhook verification |
-| `TELEGRAM_BOT_TOKEN` | Telegram bot token |
-| `TELEGRAM_ALLOWED_CHAT_IDS` | Comma-separated allowed chat IDs |
+---
 
 ## Development
 
@@ -205,7 +316,14 @@ docker-compose logs -f app
 docker-compose exec redis redis-cli FLUSHALL
 ```
 
+---
+
 ## Troubleshooting
+
+### Issue not being processed
+- Verify the `sre-agent` label exists in the repo
+- Check that the label was added (not just issue created)
+- Look at logs: `docker-compose logs -f app`
 
 ### Webhook returns 404
 - Ensure the app is running: `curl http://localhost:3000/health`
@@ -214,7 +332,7 @@ docker-compose exec redis redis-cli FLUSHALL
 
 ### Claude not suggesting file changes
 - Enable debug logging: `LOG_LEVEL=debug` in `.env`
-- Check if issue description is specific enough
+- Make issue description more specific (include file paths, stack traces)
 - Verify repo is cloned correctly in logs
 
 ### Telegram approve button not working
@@ -228,23 +346,23 @@ docker-compose exec redis redis-cli FLUSHALL
 - Verify `GITHUB_TOKEN` has write access to the repo
 - Check if Claude generated actual file changes (not empty)
 
-## How It Works
+---
 
-When a new issue is created:
+## Persistent Cloudflare Tunnel (Optional)
 
-1. The agent receives the webhook and checks if it should be processed
-2. It clones the repository where the issue was created
-3. It extracts any file paths or stacktraces from the issue body
-4. Claude analyzes the issue and attempts to generate a fix
-5. If fixable, the fix is sent to Telegram for approval
-6. Upon approval:
-   - A PR is created with the fix
-   - The PR automatically closes the issue when merged
-   - A comment is added to the issue linking to the PR
+For a stable URL that doesn't change on restart:
 
-If the issue cannot be fixed automatically, Claude provides an explanation that is:
-- Sent to Telegram
-- Posted as a comment on the GitHub issue
+```bash
+# One-time setup
+cloudflared tunnel login
+cloudflared tunnel create sre-agent
+cloudflared tunnel route dns sre-agent sre-agent.yourdomain.com
+
+# Run with persistent URL
+cloudflared tunnel run sre-agent
+```
+
+---
 
 ## License
 
